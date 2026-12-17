@@ -3,6 +3,8 @@ kind: ConfigMap
 metadata:
   name: dcjewelry-backend-config
   namespace: dcjewelry
+  labels:
+    dcjewelry.io/release-phase: config
 data:
   APP_ENV: production
   APP_DEBUG: "false"

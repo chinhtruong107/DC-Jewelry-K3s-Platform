@@ -1,0 +1,38 @@
+# Production hostname, served over plain HTTP. Jenkins deploys from a clean
+# checkout, so this file is committed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dcjewelry-backend-config
+  namespace: dcjewelry
+data:
+  APP_URL: http://dcjewelry.duckdns.org
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: dcjewelry
+  namespace: dcjewelry
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  # Ingress rules have no merge key, so this list REPLACES the base rules.
+  # Keep the http paths here or Traefik will route nothing (404).
+  rules:
+    - host: dcjewelry.duckdns.org
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: dcjewelry-backend
+                port:
+                  name: http
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: dcjewelry-frontend
+                port:
+                  name: http

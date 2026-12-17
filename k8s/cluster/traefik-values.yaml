@@ -1,0 +1,19 @@
+# Helm values for Traefik. The Terraform-managed load balancer forwards
+# :80 -> 30080 and :443 -> 30443, so these NodePorts must not change.
+deployment:
+  replicas: 2
+
+ingressClass:
+  enabled: true
+  isDefaultClass: true
+  name: traefik
+
+service:
+  spec:
+    type: NodePort
+
+ports:
+  web:
+    nodePort: 30080
+  websecure:
+    nodePort: 30443

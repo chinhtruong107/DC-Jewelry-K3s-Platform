@@ -20,7 +20,7 @@ spec:
         dcjewelry.io/workload: private
       containers:
         - name: migrate
-          image: ct8395459/dc-jewelry-backend:sha-unset
+          image: dc-jewelry-backend:sha-unset
           imagePullPolicy: IfNotPresent
           command: ["php", "artisan", "migrate", "--force"]
           envFrom:

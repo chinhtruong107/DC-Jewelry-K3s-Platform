@@ -3,6 +3,10 @@ kind: ConfigMap
 metadata:
   name: dcjewelry-frontend-config
   namespace: dcjewelry
+  labels:
+    dcjewelry.io/release-phase: config
 data:
   NODE_ENV: production
   NEXT_PUBLIC_API_URL: /api
+  # Server-rendered pages call Laravel through its in-cluster Service.
+  LARAVEL_API_URL: http://dcjewelry-backend/api

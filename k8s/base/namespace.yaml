@@ -4,3 +4,4 @@ metadata:
   name: dcjewelry
   labels:
     app.kubernetes.io/part-of: dcjewelry
+    dcjewelry.io/release-phase: config

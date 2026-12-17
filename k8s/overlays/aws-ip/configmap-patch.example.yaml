@@ -1,8 +1,8 @@
-# Copy to configmap-patch.yaml and set the current test Elastic IP locally.
+# Copy to configmap-patch.yaml and set the ingress_public_ip Terraform output locally.
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: dcjewelry-backend-config
   namespace: dcjewelry
 data:
-  APP_URL: http://REPLACE_WITH_K3S_SERVER_EIP
+  APP_URL: http://REPLACE_WITH_INGRESS_IP

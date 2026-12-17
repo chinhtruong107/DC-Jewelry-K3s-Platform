@@ -30,7 +30,7 @@ spec:
               app.kubernetes.io/name: dcjewelry-backend
       containers:
         - name: backend
-          image: ct8395459/dc-jewelry-backend:sha-unset
+          image: dc-jewelry-backend:sha-unset
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

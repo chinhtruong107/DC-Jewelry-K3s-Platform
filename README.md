@@ -1,92 +1,63 @@
-# DCJewelry K3s Platform
+# DCJewelry Kubernetes Platform
 
-Kubernetes manifests for deploying the DCJewelry Next.js storefront and Laravel API on an AWS K3s cluster with one public K3s Server and exactly two private worker nodes:
+Kubernetes manifests for the DCJewelry Next.js storefront and Laravel API on Amazon EKS:
 
-`Internet -> Traefik on K3s Server -> frontend/backend pods spread across 2 private workers -> private RDS MySQL`
+`Internet -> Network Load Balancer -> Traefik -> frontend/backend Pods on 2 private nodes -> private RDS MySQL`
 
-The K3s Server provides the control plane and Traefik entry point. Application
-workloads and the database migration Job run only on the two private workers.
+The cluster and load balancer come from the `eks/` stack of the Terraform repository, images from Amazon ECR, and releases from Jenkins. The earlier K3s version is in the Git history.
 
-## Before deploying
+The EKS API is private. Run every command below **on the Control Node**.
 
-1. Install K3s on the public server and join exactly two private worker nodes as agents.
-2. Label both private workers for DCJewelry workloads (replace the node names):
+## Prepare a new cluster
+
+1. Install the StorageClass and Traefik. This also writes the kubeconfig:
 
    ```bash
-   kubectl label node <worker-1> dcjewelry.io/workload=private
-   kubectl label node <worker-2> dcjewelry.io/workload=private
-   kubectl get nodes -L dcjewelry.io/workload
+   bash scripts/bootstrap-cluster.sh
    ```
 
-   Do not apply this label to the public K3s Server. The final command should
-   show `private` for both workers.
-
-3. Create the namespace, then copy the secret template, fill in real values locally, and apply it. Do **not** commit it.
+2. Create the namespace, then copy the Secret template, fill in real values, and apply it. `secret.yaml` is ignored by Git; never commit it.
 
    ```bash
    kubectl apply -f k8s/base/namespace.yaml
    cp k8s/base/secret.example.yaml k8s/base/secret.yaml
+   nano k8s/base/secret.yaml
    kubectl apply -f k8s/base/secret.yaml
    ```
 
-4. Choose an environment and configure its local URL patch once. Do not commit a real EIP.
+   `DB_HOST` is the `rds_endpoint` output of the Terraform foundation stack.
 
-   - Test via Elastic IP: copy `k8s/overlays/aws-ip/configmap-patch.example.yaml` to
-     `configmap-patch.yaml` and set `APP_URL=http://<K3S_SERVER_EIP>`.
-   - Production domain: copy `k8s/overlays/aws-domain/domain-patch.example.yaml` to
-     `domain-patch.yaml`, set the real domain in all three locations, and provide
-     the `dcjewelry-tls` TLS Secret before deploying.
+3. Point the DuckDNS record at the `ingress_public_ip` output of the `eks/` stack. This IP changes whenever that stack is recreated.
 
 ## Deploy
 
-`DCJewelry` is the release repository. Its GitHub Actions workflow tests,
-lints and builds `main`, sends its CI Telegram notification, then publishes
-these immutable Docker Hub tags:
-
-```text
-ct8395459/dc-jewelry-backend:sha-<commit>
-ct8395459/dc-jewelry-frontend:sha-<commit>
-```
-
-The same workflow SSHes to the Control Node and invokes this repository's
-`scripts/deploy.sh`. The script temporarily writes the supplied backend and
-frontend tags into the shared Kustomize image component, applies the chosen
-overlay, runs the separate migration Job, and verifies both rollouts. An exit
-trap restores that tracked manifest on both success and failure, keeping the
-Platform checkout clean for later Ansible Git updates. The workflow owns the
-final deploy Telegram notification.
-
-Run from the Control Node after configuring `kubectl` access to K3s:
+Jenkins publishes `dc-jewelry-backend:sha-<commit>` and `dc-jewelry-frontend:sha-<commit>` to ECR. Release them with:
 
 ```bash
-# Test through the Elastic IP. The tags must be the tags published by DCJewelry.
-BACKEND_IMAGE_TAG=sha-<commit> FRONTEND_IMAGE_TAG=sha-<commit> \
-  bash scripts/deploy.sh aws-ip
-
-# Or deploy the HTTPS production domain
-# BACKEND_IMAGE_TAG=sha-<commit> FRONTEND_IMAGE_TAG=sha-<commit> \
-#   bash scripts/deploy.sh aws-domain
+IMAGE_TAG=sha-<full-commit> bash scripts/deploy.sh aws-domain
 ```
 
-The migration Job remains intentionally separate from application Pods. For a
-manual diagnosis, Kustomize supports all three release surfaces:
+The script:
 
-```bash
-kubectl kustomize k8s/overlays/aws-ip
-kubectl kustomize k8s/overlays/aws-domain
-kubectl kustomize k8s/jobs/migration
-```
+1. Checks that both images exist in ECR.
+2. Applies configuration, then runs the migration Job.
+3. Updates the application only if the migration succeeded, and waits for both rollouts.
 
-`deploy.sh` refuses to start if the tracked image component is already locally
-modified. It removes only the previous migration Job before applying the new
-one, and its temporary release-tag change is restored after the migration and
-rollout checks finish; it does not delete deployments, local URL patches, or
-secrets.
+A failed migration leaves the running version unchanged. New migrations must still work with the previous version of the code, because it keeps serving during the release.
 
-## Two-worker scheduling
+To **roll back**, run the same command with an older tag. Migrations are not reverted.
+
+| Overlay | Use |
+| --- | --- |
+| `aws-domain` | `http://dcjewelry.duckdns.org` |
+| `aws-ip` | Testing by IP. Copy `configmap-patch.example.yaml` to `configmap-patch.yaml` first |
+
+Image names in the manifests are placeholders (`ecr.invalid`, `sha-unset`) that only `deploy.sh` fills in. Do not use `kubectl apply -k` for the application.
+
+## Scheduling across two nodes
 
 Both the backend and frontend Deployments start with two replicas. Their Pods
-are selected for private workers and use a hostname topology spread constraint:
+are selected for private nodes and use a hostname topology spread constraint:
 `maxSkew: 1` with `whenUnsatisfiable: DoNotSchedule`. Kubernetes therefore
 keeps each application's replicas as evenly distributed as possible across the
 two workers and will not place a Pod in a way that violates that balance.
@@ -102,11 +73,11 @@ kubectl -n dcjewelry get pods -o wide
 ## Prometheus and Grafana monitoring
 
 The optional `k8s/monitoring` package runs exactly one Prometheus Pod and one
-Grafana Pod on the private workers. It is deliberately separate from
+Grafana Pod on the private nodes. It is deliberately separate from
 `scripts/deploy.sh`, so an application release does not create, upgrade, or
 remove the monitoring stack.
 
-Prometheus collects its own metrics, K3s API Server metrics, kubelet node
+Prometheus collects its own metrics, Kubernetes API server metrics, kubelet node
 metrics, cAdvisor container metrics, and Pods explicitly annotated with
 `prometheus.io/scrape: "true"`. Grafana is provisioned with Prometheus as its
 default data source. This cluster monitoring complements PMM; PMM remains
@@ -114,18 +85,18 @@ responsible for RDS/MySQL monitoring.
 
 Both Services are `ClusterIP`. There is no monitoring Ingress, NodePort, or
 LoadBalancer, so neither web UI is exposed to the Internet. The default storage
-uses the K3s `local-path` StorageClass:
+uses encrypted EBS volumes through the `gp3` StorageClass:
 
 - Prometheus: 10 GiB PVC, up to 8 GB of metrics, 7-day retention.
 - Grafana: 5 GiB PVC for its users, settings, and dashboards.
 
-Verify the private-worker label and StorageClass, then deploy from the Control
+Verify the node label and StorageClass, then deploy from the Control
 Node. Create the Grafana password without writing it to Git or a command-line
 argument stored in the repository:
 
 ```bash
 kubectl get nodes -L dcjewelry.io/workload
-kubectl get storageclass local-path
+kubectl get storageclass gp3
 
 kubectl apply -f k8s/monitoring/namespace.yaml
 read -rsp "Grafana admin password: " GRAFANA_ADMIN_PASSWORD && echo
@@ -175,38 +146,10 @@ Application-specific Laravel or Next.js metrics will appear only after that
 application exposes a Prometheus endpoint and its Pod template receives the
 matching scrape annotations.
 
-## Private Docker Hub images
-
-For public Docker Hub repositories, no extra manifest configuration is needed.
-If the images are private, create the pull secret directly on the Control Node.
-Do not put a Docker Hub token, password, or generated `.dockerconfigjson` in
-Git:
-
-```bash
-kubectl -n dcjewelry create secret docker-registry dcjewelry-dockerhub \
-  --docker-server=https://index.docker.io/v1/ \
-  --docker-username='<dockerhub-user>' \
-  --docker-password='<dockerhub-access-token>'
-```
-
-Then opt the selected application overlay into the tracked, secret-free
-component by adding this entry under `components:` in either
-`k8s/overlays/aws-ip/kustomization.yaml` or
-`k8s/overlays/aws-domain/kustomization.yaml`:
-
-```yaml
-- ../../components/private-registry
-```
-
-That component adds `imagePullSecrets: [{name: dcjewelry-dockerhub}]` only to
-the dedicated `dcjewelry-workload` ServiceAccount. Both Deployments and the
-migration Job use that account, so the migration is covered after the app
-overlay is applied. Never commit the secret itself.
-
 ## Notes
 
-- The IP overlay accepts traffic without an Ingress host and exposes HTTP only. The domain overlay uses the bundled K3s Traefik controller, routes `/api` to Laravel and all other paths to Next.js, and expects a TLS Secret named `dcjewelry-tls`.
-- `NEXT_PUBLIC_API_URL=/api` keeps browser API calls on the same domain.
-- HPA requires Metrics Server. K3s commonly includes it; confirm with `kubectl top nodes` before expecting scaling and ensure the two workers have capacity for any additional replicas.
-- This repository contains no real credentials. `k8s/base/secret.yaml` is ignored by Git.
-- Image names are centralized in `k8s/components/images`; deployment is rejected unless both tags match `sha-<lowercase-commit>`. No manifest or deploy path uses `latest`.
+- Both overlays serve plain HTTP. The load balancer already forwards port 443, but no certificate is configured.
+- Nodes pull from ECR with their IAM role, so no image pull Secret is needed.
+- The HPA uses the Metrics Server add-on installed by Terraform. Check it with `kubectl top nodes`.
+- Before destroying the `eks/` stack, run `kubectl delete -k k8s/monitoring`; otherwise the EBS volumes remain and keep billing.
+- This repository contains no real credentials.
