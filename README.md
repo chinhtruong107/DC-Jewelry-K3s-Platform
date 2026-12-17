@@ -27,11 +27,13 @@ The EKS API is private. Run every command below **on the Control Node**.
 
    `DB_HOST` is the `rds_endpoint` output of the Terraform foundation stack.
 
+   To load demo data after the first deploy, also add `ADMIN_EMAIL` and `ADMIN_PASSWORD` to the Secret, deploy, then run `kubectl -n dcjewelry exec deploy/dcjewelry-backend -- php artisan db:seed --force` once.
+
 3. Point the DuckDNS record at the `ingress_public_ip` output of the `eks/` stack. This IP changes whenever that stack is recreated.
 
 ## Deploy
 
-Jenkins publishes `dc-jewelry-backend:sha-<commit>` and `dc-jewelry-frontend:sha-<commit>` to ECR. Release them with:
+Jenkins publishes `dc-jewelry-backend:sha-<commit>` and `dc-jewelry-frontend:sha-<commit>` to ECR. After approval it clones this repository and runs the same script you can run by hand:
 
 ```bash
 IMAGE_TAG=sha-<full-commit> bash scripts/deploy.sh aws-domain
@@ -45,7 +47,7 @@ The script:
 
 A failed migration leaves the running version unchanged. New migrations must still work with the previous version of the code, because it keeps serving during the release.
 
-To **roll back**, run the same command with an older tag. Migrations are not reverted.
+To **roll back**, set `ROLLBACK_TAG` in Jenkins, or run the same command with an older tag. Migrations are not reverted.
 
 | Overlay | Use |
 | --- | --- |
